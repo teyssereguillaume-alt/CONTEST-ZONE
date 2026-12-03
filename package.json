@@ -18,6 +18,7 @@
     "start": "node server/dist/index.js",
     "test": "vitest run",
     "test:e2e": "node scripts/e2e-browser.mjs",
+    "test:latence": "tsx --tsconfig tests/tsconfig.json scripts/e2e-latency.ts",
     "zip": "node scripts/make-zip.mjs"
   },
   "dependencies": {

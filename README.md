@@ -7,8 +7,8 @@ Deux joueurs s'affrontent dans une usine de jouets abandonnée. Le premier à re
 
 - Salles privées avec un **code de 6 caractères** (2 joueurs maximum)
 - **5 armes** : pistolet, fusil d'assaut, fusil à pompe, sniper et lance-roquettes avec dégâts de zone
-- **Serveur autoritaire** à 20 ticks/s : tirs, munitions, rechargements, dégâts et déplacements sont vérifiés par le serveur
-- Prédiction locale, réconciliation et interpolation côté client pour un jeu fluide
+- **Serveur autoritaire** (simulation à 60 Hz, 20 instantanés réseau/s) : tirs, munitions, rechargements, dégâts et déplacements sont vérifiés par le serveur
+- Prédiction locale (déplacements **et** tirs), réconciliation et interpolation côté client : le marqueur de touche s'affiche sans attendre le réseau
 - Revanche sans recréer la salle, reconnexion automatique, écrans de victoire et de défaite
 - Graphismes, sons et musique **générés par le code** : aucun fichier sous licence payante ou douteuse
 
@@ -131,6 +131,7 @@ inflige aussi des dégâts réduits (×0,4) à son tireur et projette les joueur
 | `npm test` | Tests unitaires et d'intégration (Vitest) |
 | `npm run typecheck` | Vérification TypeScript seule |
 | `npm run test:e2e` | Test de bout en bout avec deux vrais navigateurs (voir §6) |
+| `npm run test:latence` | Retour de touche avec 250 ms de latence simulée (voir §6) |
 | `npm run zip` | Crée `DUEL-ZONE.zip` à la racine du projet |
 
 ## 5. Configuration (variables d'environnement)
@@ -159,12 +160,12 @@ Le fichier `.env` est exclu de Git et de l'archive ZIP.
 npm test
 ```
 
-**26 tests** (Vitest), dont de vraies parties jouées par des robots connectés en
+**28 tests** (Vitest), dont de vraies parties jouées par des robots connectés en
 Socket.IO à un vrai serveur :
 
 - **Simulation partagée** : vitesses de marche et de course, gravité, saut, collisions
   avec les murs, armes semi-automatiques, rechargement, changement d'arme, dégâts selon
-  la distance, hitbox tête et corps.
+  la distance, hitbox tête et corps, dispersion des tirs déterministe.
 - **Sécurité** : codes de salle, nettoyage des pseudos, validation des paquets
   d'entrées, limitation de débit, contrôle des origines, compteur de connexions par IP.
 - **Intégration** : `/health`, origine refusée, création et jonction de salle, code
@@ -172,7 +173,8 @@ Socket.IO à un vrai serveur :
   plusieurs salles simultanées, match complet jusqu'à 5 manches avec mort subite,
   revanche, déconnexion puis reconnexion, double connexion (ancien onglet remplacé),
   abandon, nouvel adversaire dans la salle libérée, anti-triche (vitesse de
-  déplacement et cadence de tir impossibles rejetées).
+  déplacement et cadence de tir impossibles rejetées), et vérification que le client
+  calcule exactement les mêmes plombs que le serveur pour un tir de fusil à pompe.
 
 ### Test de bout en bout dans le navigateur (facultatif)
 
@@ -186,6 +188,7 @@ npm install --no-save playwright
 npx playwright install chromium
 npm run build
 npm run test:e2e
+npm run test:latence   # le marqueur de touche doit précéder la confirmation du serveur
 ```
 
 ## 7. Déploiement sur Render
@@ -204,7 +207,8 @@ contient toute la configuration.
 
 1. Publiez le code sur GitHub (§8).
 2. Sur Render : **New → Blueprint**, puis sélectionnez votre dépôt.
-3. Render lit `render.yaml` et crée le service `duel-zone`. Validez avec **Apply**.
+3. Render lit `render.yaml` et crée le service `duel-zone` dans la région **Francfort**
+   (la plus proche de la France ; voir l'encadré ci-dessous). Validez avec **Apply**.
 4. Attendez la fin du build (3 à 5 minutes), puis ouvrez l'URL
    `https://duel-zone-xxxx.onrender.com`.
 
@@ -215,6 +219,7 @@ contient toute la configuration.
 | Champ | Valeur |
 |---|---|
 | Runtime | Node |
+| Region | Frankfurt (EU Central) |
 | Build Command | `npm ci --include=dev && npm run build` |
 | Start Command | `npm start` |
 | Health Check Path | `/health` |
@@ -222,6 +227,14 @@ contient toute la configuration.
 
 `--include=dev` est indispensable : avec `NODE_ENV=production`, npm n'installerait pas
 Vite ni TypeScript, nécessaires au build.
+
+> **Région et latence** : la région se choisit à la création du service et ne peut
+> plus être changée ensuite. `render.yaml` choisit Francfort (environ 20 à 40 ms
+> depuis la France). La région par défaut de Render est l'Oregon (États-Unis), à
+> environ 150 ms : les tirs y paraîtraient nettement moins réactifs. Si vos joueurs
+> sont ailleurs, changez `region` (`oregon`, `ohio`, `virginia`, `singapore`) avant
+> le premier déploiement. En configuration manuelle, choisissez **Frankfurt (EU
+> Central)** dans le champ *Region*.
 
 ### Vérification
 
@@ -307,9 +320,9 @@ duel-zone/
 
 1. Le client lit les touches **60 fois par seconde**, applique immédiatement le
    mouvement (prédiction) et envoie les entrées numérotées au serveur.
-2. Le serveur rejoue ces entrées avec **le même code de simulation**
-   (`shared/sim/step.ts`) et le même moteur physique (Rapier), dans la limite d'un
-   budget de temps (anti accélération).
+2. Le serveur traite ces entrées **60 fois par seconde** avec **le même code de
+   simulation** (`shared/sim/step.ts`) et le même moteur physique (Rapier), dans la
+   limite d'un budget de temps (anti accélération).
 3. Le serveur envoie **20 instantanés par seconde** avec le numéro de la dernière
    entrée traitée. Le client repart de l'état serveur, rejoue ses entrées non
    confirmées et lisse la différence éventuelle.
@@ -317,6 +330,11 @@ duel-zone/
 5. Pour les tirs instantanés, le serveur **remonte dans le temps** (jusqu'à 300 ms) pour
    vérifier la position de la cible telle que le tireur la voyait (compensation de
    latence). Les roquettes sont des projectiles simulés par le serveur.
+6. **Tirs prédits** : la dispersion des balles est tirée d'un générateur
+   déterministe initialisé par le numéro de l'entrée (`shared/sim/spread.ts`). Le
+   client calcule donc les mêmes trajectoires que le serveur et affiche aussitôt
+   traînées, impacts, marqueur et son de touche. Les dégâts, le chiffre de dégâts et
+   l'élimination restent confirmés par le serveur, seul juge.
 
 ## 10. Choix techniques
 
@@ -329,6 +347,8 @@ duel-zone/
   Aucun appel à un CDN : le jeu fonctionne sans Internet en local.
 - **Rapier** (WebAssembly) est utilisé **côté serveur et côté client** avec la même
   carte, pour que la prédiction corresponde exactement au serveur.
+- **Pas de saccade au premier impact** : les shaders de tous les effets (cachés au
+  départ) sont compilés au chargement.
 - **Rendu léger** : géométrie statique fusionnée par matériau (environ 130 appels de
   rendu), résolution dynamique, trois niveaux de qualité (Paramètres), particules
   instanciées et réutilisées.
